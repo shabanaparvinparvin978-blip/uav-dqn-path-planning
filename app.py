@@ -126,7 +126,7 @@ pages = {"dash": t("Dashboard", "డాష్‌బోర్డ్"),
          "plan": t("Path Planning", "మార్గ ప్రణాళిక"),
          "about": t("About Project", "ప్రాజెక్ట్ గురించి")}
 page = st.sidebar.radio(t("Module", "విభాగం"), list(pages), format_func=pages.get)
-url = st.sidebar.text_input("Backend (ngrok) URL", placeholder="https://xxxx.ngrok-free.app")
+url = st.sidebar.text_input("Backend (ngrok) URL", value="https://pull-blustery-constable.ngrok-free.dev")
 
 st.sidebar.subheader(t("Mission points", "మిషన్ పాయింట్లు"))
 c1, c2 = st.sidebar.columns(2)
