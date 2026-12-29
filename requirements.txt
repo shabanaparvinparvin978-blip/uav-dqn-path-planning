@@ -1,10 +1,7 @@
-streamlit>=1.35.0
-torch>=2.0.0
-numpy>=1.24.0
-pandas>=2.0.0
-plotly>=5.18.0
-matplotlib>=3.7.0
-networkx>=3.0
+# index.html needs no Python packages (plain HTML, CSS, JavaScript).
+# Only for running the notebook outside Google Colab:
+notebook
+ipython
 
 
 
