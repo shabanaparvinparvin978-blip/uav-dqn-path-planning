@@ -1,0 +1,124 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UAV Path Planning Using DQN</title>
+<style>
+body{margin:0;display:flex;background:#0d1b2e;color:#dce8f5;font:14px system-ui,sans-serif}
+nav{width:190px;background:#0a1525;padding:12px;min-height:100vh;flex:none}main{flex:1;padding:16px;min-width:0}
+button,select{background:#16293f;color:#dce8f5;border:1px solid #2b4666;border-radius:6px;padding:7px 10px;margin:2px;cursor:pointer}
+button.on{background:#27d3e0;color:#06202a}nav button{display:block;width:100%;text-align:left}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}.box{background:#12243a;border:1px solid #24405f;border-radius:8px;padding:10px}
+canvas{max-width:100%;background:#102035}.s{display:none}.s.on{display:block}b{color:#27d3e0;font-size:18px}td,th{padding:6px 14px;border-bottom:1px solid #24405f}
+.box{box-shadow:inset 0 2px 0 #27d3e044}#stats .box{flex:1;min-width:120px}nav button{border:0;background:none}nav button.on{background:#27d3e0}
+.hero{background:linear-gradient(120deg,#143456,#0f2038);border:1px solid #2b5c80;border-radius:10px;padding:18px;margin-bottom:12px}
+#bar{height:8px;background:#16293f;border-radius:4px}#bar i{display:block;height:8px;width:0;background:#27d3e0;border-radius:4px}
+@media(max-width:700px){body{display:block}nav{width:auto;min-height:0}nav button{display:inline-block;width:auto}}
+</style></head><body>
+<nav><h3>AeroRL Lab</h3><div id="menu"></div><select id="lang"><option value="0">English</option><option value="1">తెలుగు</option><option value="2">हिन्दी</option></select></nav>
+<main><div class="hero"><h2 id="title"></h2><button onclick="show(3);train()">Train DQN</button><button onclick="show(3);fly()">▶ Start mission</button></div>
+<div class="row" id="stats"></div>
+<section class="s on" id="p0"><p id="about"></p></section>
+<div id="work" class="row">
+ <div class="box" id="tools" style="width:230px">
+  <div>Grid tools</div><div id="tb"></div>
+  <div>Presets</div><button onclick="preset(0)">Simple</button><button onclick="preset(1)">Moderate</button><button onclick="preset(2)">Complex</button><button onclick="preset(3)">Random</button><button onclick="preset(4)">Clear</button>
+  <hr><div>Algorithm</div><select id="algo"><option>DQN</option><option>Q-Learning</option><option>A*</option><option>BFS</option><option>Random</option></select>
+  <br><button onclick="train()">Train DQN</button><br><button id="bs" onclick="fly()">▶ Start</button><button id="bp" onclick="pause()">⏸ Pause</button><button id="br" onclick="resume()">⏵ Resume</button><button id="be" onclick="endRun()">⏹ End</button><button onclick="reset()">Reset</button>
+  <br><label><input type="checkbox" id="dyn" checked> Moving obstacles</label><div id="msg"></div>
+ </div>
+ <div class="box"><canvas id="g" width="476" height="476"></canvas><div id="bar"><i></i></div><div id="tele"></div><label><input type="checkbox" id="arw" onchange="draw()"> DQN policy arrows</label> <label><input type="checkbox" id="alt" checked onchange="draw()"> A* reference route</label><br>🟩 Start 🏁 Goal ⬜ Obstacle 🟧 No-fly 🔴 Moving · light blue = explored</div>
+</div>
+<section class="s" id="p2"><div class="box">State (196 one-hot cells) → 64 ReLU → 4 Q-values (Up, Down, Left, Right)<br>Target: r + 0.95·max Q<sub>target</sub>(s′). Replay buffer 10000, batch 32, ε 1 → 0.05.<br>Reward: goal +1, collision −0.5, step −0.02.<p id="qv"></p></div></section>
+<section class="s" id="p4"><div class="box">Reward per episode<br><canvas id="c1" width="600" height="180"></canvas><br>TD loss<br><canvas id="c2" width="600" height="180"></canvas></div></section>
+<section class="s" id="p5"><button onclick="compare()">Run comparison</button><table id="tab"></table></section>
+<section class="s" id="p7"><table id="hist"><tr><th>#</th><th>Algorithm</th><th>Result</th><th>Steps</th><th>Replans</th><th>Battery</th></tr></table></section>
+<section class="s" id="p6"><ol><li>Pick a preset or draw obstacles on the grid.</li><li>Press Train DQN and wait for it to finish.</li><li>Choose DQN and press Start.</li><li>Retrain after any map change.</li></ol></section>
+</main>
+<script>window.onerror=(m,s,l)=>{document.getElementById('msg').textContent='Error: '+m+' (line '+l+')'};</script>
+<script>
+const N=14,D=[[0,-1],[0,1],[-1,0],[1,0]],$=id=>document.getElementById(id);
+let S=15,G=N*12+12,map,movers,tool=1,net=null,Q=null,path=[],seen=[],pos=S,timer=null,busy=false,rew=[],loss=[],page=0;
+const L=[["Dashboard","Path Planning","DQN Algorithm","UAV Simulation","Training Analytics","Comparison","Help","Mission History"],
+["డాష్‌బోర్డ్","పాత్ ప్లానింగ్","DQN అల్గోరిథం","UAV సిమ్యులేషన్","ట్రైనింగ్ విశ్లేషణ","పోలిక","సహాయం","మిషన్ చరిత్ర"],
+["डैशबोर्ड","पाथ प्लानिंग","DQN एल्गोरिदम","UAV सिमुलेशन","ट्रेनिंग विश्लेषण","तुलना","सहायता","मिशन इतिहास"]];
+const T=[["UAV Path Planning Using Deep Q-Network (DQN)","Objective: a UAV learns a collision-free route from start to goal in a grid with obstacles and no-fly zones, compared with Q-Learning, A* and BFS. This is a simulation."],
+["డీప్ Q-నెట్‌వర్క్ (DQN) తో UAV పాత్ ప్లానింగ్","లక్ష్యం: అడ్డంకులు, నో-ఫ్లై జోన్‌లు ఉన్న గ్రిడ్‌లో UAV ఢీకొనకుండా గమ్యం చేరే మార్గాన్ని నేర్చుకుంటుంది. Q-Learning, A*, BFS తో పోలుస్తాం. ఇది సిమ్యులేషన్."],
+["डीप Q-नेटवर्क (DQN) से UAV पाथ प्लानिंग","उद्देश्य: UAV बाधाओं और नो-फ्लाई ज़ोन वाले ग्रिड में बिना टकराए लक्ष्य तक का रास्ता सीखता है। तुलना: Q-Learning, A*, BFS. यह सिमुलेशन है।"]];
+function lang(){let l=+$('lang').value;$('menu').innerHTML=L[l].map((n,i)=>`<button class="${i==page?'on':''}" onclick="show(${i})">${n}</button>`).join('');$('title').textContent=T[l][0];$('about').textContent=T[l][1]}
+$('lang').onchange=lang;
+function show(i){page=i;document.querySelectorAll('.s').forEach(e=>e.classList.toggle('on',e.id=='p'+i));$('work').style.display=[0,1,3].includes(i)?'flex':'none';lang();charts();draw()}
+const names=['Set start','Obstacle','No-fly','Moving obstacle','Erase','Set goal'];
+function tools(){$('tb').innerHTML=names.map((n,i)=>`<button class="${i==tool?'on':''}" onclick="tool=${i};tools()">${n}</button>`).join('')}
+function changed(){stop();tick=null;net=Q=null;path=[];seen=[];pos=S;rew=[];loss=[];draw();stats('Ready')}
+function preset(k){if(busy)return;map=Array(N*N).fill(0);movers=[];
+ const wall=(x,a,b,v=1)=>{for(let y=a;y<=b;y++)map[y*N+x]=v};
+ if(k<3){wall(3,2,8);if(k>0){wall(7,5,11);wall(10,1,6);wall(5,1,2,2);wall(6,1,2,2);movers=[{p:7*N+5,d:1}]}if(k>1){wall(2,10,12,2);wall(12,8,9);wall(5,6,6);wall(9,9,12);movers.push({p:3*N+8,d:1})}}
+ if(k==3){do{map=map.map((_,i)=>i!=S&&i!=G&&Math.random()<.22?1:0)}while(!search(true).path)}
+ map[S]=map[G]=0;changed()}
+function move(s,a){let x=s%N+D[a][0],y=(s/N|0)+D[a][1];return x<0||y<0||x>=N||y>=N||map[y*N+x]?-1:y*N+x}
+$('g').onclick=e=>{if(busy)return;let r=$('g').getBoundingClientRect(),i=(e.clientY-r.top)/r.height*N|0,j=(e.clientX-r.left)/r.width*N|0,c=i*N+j;
+ movers=movers.filter(m=>m.p!=c);
+ if(tool==0&&c!=G){S=c;map[c]=0}else if(tool==5&&c!=S){G=c;map[c]=0}else if(c!=S&&c!=G){map[c]=tool==1?1:tool==2?2:0;if(tool==3)movers.push({p:c,d:1})}changed()};
+function draw(){let x=$('g').getContext('2d'),w=476/N;x.clearRect(0,0,476,476);
+ for(let i=0;i<N*N;i++){x.fillStyle=map[i]==1?'#8aa9cc':map[i]==2?'#c9822e':seen.includes(i)?'#1d5570':'#16293f';x.fillRect(i%N*w+1,(i/N|0)*w+1,w-2,w-2)}
+ const c=s=>[s%N*w+w/2,(s/N|0)*w+w/2];
+ x.fillStyle='#7f9bbb';x.font='9px sans-serif';x.textAlign='left';x.textBaseline='top';for(let i=0;i<N;i++){x.fillText(i,i*w+3,3);if(i)x.fillText(i,3,i*w+3)}
+ if($('alt').checked){let a=search(true).path;if(a){x.setLineDash([5,5]);x.strokeStyle='#d9a441';x.lineWidth=2;x.beginPath();a.forEach((s,i)=>i?x.lineTo(...c(s)):x.moveTo(...c(s)));x.stroke();x.setLineDash([])}}
+ if(net&&$('arw').checked){x.fillStyle='#9fe8ee';x.font='14px sans-serif';x.textAlign='center';x.textBaseline='middle';map.forEach((v,s)=>{if(!v&&s!=G)x.fillText('↑↓←→'[argmax(fwd(net,s).q)],...c(s))})}
+ x.strokeStyle='#27d3e0';x.lineWidth=4;x.beginPath();path.forEach((s,i)=>i?x.lineTo(...c(s)):x.moveTo(...c(s)));x.stroke();
+ const put=(s,t)=>{x.font='22px sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(t,...c(s))};
+ put(S,'🟩');put(G,'🏁');movers.forEach(m=>put(m.p,'🔴'));put(pos,'🚁')}
+function stats(m){$('stats').innerHTML=[['Mission',m],['DQN model',net?'Trained':'Not trained'],['Path',path.length?path.length-1+' steps':'–'],['Explored',seen.length],['Position',`(${pos%N}, ${pos/N|0})`]].map(a=>`<div class="box">${a[0]}<br><b>${a[1]}</b></div>`).join('')}
+function search(astar){let q=[S],par={[S]:-1},g={[S]:0},vis=[],h=s=>astar?Math.abs(s%N-G%N)+Math.abs((s/N|0)-(G/N|0)):0;
+ while(q.length){q.sort((a,b)=>g[a]+h(a)-g[b]-h(b));let s=q.shift();vis.push(s);if(s==G){let p=[];for(;s>=0;s=par[s])p.unshift(s);return{path:p,vis}}
+  for(let a=0;a<4;a++){let n=move(s,a);if(n>=0&&g[n]===undefined){g[n]=g[s]+1;par[n]=s;q.push(n)}}}return{path:null,vis}}
+// DQN
+const H=64,rnd=k=>Float64Array.from({length:k},()=>(Math.random()-.5)*.2);
+const make=()=>({a:rnd(N*N*H),b:rnd(H),c:rnd(H*4),d:rnd(4)});
+const copy=n=>({a:n.a.slice(),b:n.b.slice(),c:n.c.slice(),d:n.d.slice()});
+function fwd(n,s){let h=new Float64Array(H),q=Array.from(n.d);for(let i=0;i<H;i++){h[i]=Math.max(0,n.a[s*H+i]+n.b[i]);if(h[i])for(let a=0;a<4;a++)q[a]+=h[i]*n.c[i*4+a]}return{h,q}}
+function learn(n,tg,[s,a,r,s2,done],lr){let{h,q}=fwd(n,s),y=r+(done?0:.95*Math.max(...fwd(tg,s2).q)),e=Math.max(-1,Math.min(1,q[a]-y));
+ for(let i=0;i<H;i++)if(h[i]){let k=i*4+a,gh=e*n.c[k];n.c[k]-=lr*e*h[i];n.a[s*H+i]-=lr*gh;n.b[i]-=lr*gh*.1}n.d[a]-=lr*e*.1;return e*e}
+const argmax=q=>q.indexOf(Math.max(...q));
+function step(s,a){let n=move(s,a);return n<0?[s,a,-.5,s,false]:[s,a,n==G?1:-.02,n,n==G]}
+function greedy(f){let s=S,p=[s];for(let i=0;i<150&&s!=G;i++){let n=move(s,argmax(f(s)));if(n<0||p.includes(n))return{path:p,ok:false};p.push(s=n)}return{path:p,ok:s==G}}
+function train(after){if(busy)return;if(!search().path)return $('msg').textContent='No route exists on this map.';
+ stop();busy=true;let n=make(),tg=copy(n),buf=[],ep=0,cnt=0,MAX=4000;rew=[];loss=[];
+ const free=map.map((v,i)=>v||i==G?-1:i).filter(i=>i>=0);
+ (function run(){let t0=Date.now(),done=false;
+  while(Date.now()-t0<80&&!done){let s=ep%2?free[Math.random()*free.length|0]:S,R=0,E=0,k=0,eps=Math.max(.05,1-ep/1500);
+   for(;k<100&&s!=G;k++){let a=Math.random()<eps?Math.random()*4|0:argmax(fwd(n,s).q),t=step(s,a);buf[cnt%10000]=t;cnt++;R+=t[2];s=t[3];
+    if(cnt%2==0){for(let b=0;b<32;b++)E+=learn(n,tg,buf[Math.random()*buf.length|0],.02)/32}
+    if(cnt%500==0)tg=copy(n)}
+   rew.push(R);loss.push(E/Math.max(1,k/2));ep++;
+   done=ep>=MAX||(ep>1500&&ep%100==0&&greedy(x=>fwd(n,x).q).ok)}
+  $('msg').textContent=`Episode ${ep}/${MAX}`;charts();
+  if(!done)return setTimeout(run,0);
+  busy=false;net=n;let ok=greedy(x=>fwd(n,x).q).ok;$('msg').textContent=ok?`Trained in ${ep} episodes.`:'Goal not reached yet. Press Train again.';stats('Ready');if(after&&ok)fly()})()}
+function qlearn(){let q=Array.from({length:N*N},()=>[0,0,0,0]);for(let e=0;e<5000;e++){let s=S,eps=Math.max(.05,1-e/2000);for(let k=0;k<200&&s!=G;k++){let a=Math.random()<eps?Math.random()*4|0:argmax(q[s]),[,,r,n,d]=step(s,a);q[s][a]+=.3*(r+(d?0:.95*Math.max(...q[n]))-q[s][a]);s=n}}return q}
+function solve(al){if(al=='A*'||al=='BFS'){let r=search(al=='A*');return{path:r.path||[S],vis:r.vis,ok:!!r.path}}
+ if(al=='DQN'){if(!net)return null;return{...greedy(s=>fwd(net,s).q),vis:[]}}
+ if(al=='Q-Learning'){Q=Q||qlearn();return{...greedy(s=>Q[s]),vis:[]}}
+ let s=S,p=[s];for(let i=0;i<600&&s!=G;i++){let n=move(s,Math.random()*4|0);if(n>=0)p.push(s=n)}return{path:p,vis:[],ok:s==G}}
+function stop(){clearInterval(timer);timer=null}
+function reset(){stop();tick=null;$('bar').firstChild.style.width=0;$('tele').textContent='';path=[];seen=[];pos=S;draw();stats('Ready')}
+let runs=0;
+function fly(){if(busy)return;stop();let al=$('algo').value,r=solve(al);if(!r){$('msg').textContent='Training first, the flight starts automatically...';return train(true)}
+ path=r.path;seen=r.vis;pos=S;let i=0,moved=0,wait=0,re=0,bat=100;$('msg').textContent=r.ok?'':al+' did not reach the goal.';
+ const end=res=>{stop();tick=null;stats(res);$('hist').insertAdjacentHTML('beforeend',`<tr><td>${++runs}</td><td>${al}</td><td>${res}</td><td>${moved}</td><td>${re}</td><td>${bat.toFixed(0)}%</td></tr>`)};
+ tick=()=>{if($('dyn').checked)movers.forEach(m=>{let n=m.p+m.d*N;if(n<0||n>=N*N||map[n]||n==S||n==G||n==pos)m.d=-m.d;else m.p=n});
+  let nx=path[i+1],state='Flying';
+  if(nx===undefined)return end(pos==G?'Completed':'Failed');
+  if(movers.some(m=>m.p==nx)){bat-=.2;state='Waiting';
+   if(++wait>1){let old=S,saved=map.slice();movers.forEach(m=>map[m.p]=1);S=pos;let p=search(true).path;S=old;map=saved;if(p){path=path.slice(0,i).concat(p);re++;wait=0;state='Replanned (A*)'}}}
+  else{pos=nx;i++;moved++;wait=0;bat-=1}
+  if(bat<=0)return end('Battery empty');
+  let left=path.length-1-i;$('bar').firstChild.style.width=100*i/Math.max(1,path.length-1)+'%';
+  $('tele').textContent=`Battery ${bat.toFixed(0)}% | Moves ${moved} | Remaining ${left} | Replans ${re}`;stats(state);
+  if(net){let q=fwd(net,pos).q;$('qv').textContent='Live Q-values: '+['Up','Down','Left','Right'].map((n,j)=>n+' '+q[j].toFixed(2)).join(' | ')}draw()};timer=setInterval(tick,200);stats('Flying');draw()}
+let tick=null;
+function pause(){if(tick&&timer){stop();timer=null;stats('Paused')}}
+function resume(){if(tick&&!timer){timer=setInterval(tick,200);stats('Flying')}}
+function endRun(){if(busy)return;reset();$('msg').textContent='Mission ended.'}
+function charts(){[[rew,'c1'],[loss,'c2']].forEach(([d,id])=>{let x=$(id).getContext('2d');x.clearRect(0,0,600,180);if(d.length<2)return;let k=Math.ceil(d.length/600),v=[];for(let i=0;i<d.length;i+=k){let a=d.slice(i,i+k);v.push(a.reduce((p,q)=>p+q)/a.length)}
+ let lo=Math.min(...v),hi=Math.max(...v);x.strokeStyle='#27d3e0';x.beginPath();v.forEach((y,i)=>x.lineTo(i*600/v.length,170-(y-lo)/(hi-lo||1)*160));x.stroke();x.fillStyle='#dce8f5';x.fillText(hi.toFixed(3),4,10);x.fillText(lo.toFixed(3),4,178)})}
+function compare(){if(busy)return;$('tab').innerHTML='<tr><th>Algorithm</th><th>Reached</th><th>Steps</th><th>Time (ms)</th></tr>'+['DQN','Q-Learning','A*','BFS','Random'].map(al=>{if(al=='Q-Learning')Q=null;let t=performance.now(),r=solve(al);return`<tr><td>${al}</td>`+(r?`<td>${r.ok?'Yes':'No'}</td><td>${r.ok?r.path.length-1:'–'}</td><td>${(performance.now()-t).toFixed(1)}</td>`:'<td colspan=3>Train DQN first</td>')+'</tr>'}).join('')}
+tools();preset(1);lang();
+</script></body></html>
