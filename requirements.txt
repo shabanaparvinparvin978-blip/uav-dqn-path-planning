@@ -1,7 +1,3 @@
-# index.html needs no Python packages (plain HTML, CSS, JavaScript).
-# Only for running the notebook outside Google Colab:
-notebook
-ipython
-
+streamlit==1.69.0
 
 
